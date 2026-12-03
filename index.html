@@ -27,11 +27,11 @@ const DPR = Math.min(devicePixelRatio || 1, 2);
 
 // ===== КАРТИНКИ =====
 const IMG = {
-  cart:   new Image(), // image1.png — ТЕЛЕГА (игрок)
-  cactus: new Image(), // image2.png — КАКТУС
-  bird:   new Image(), // image3.png — ПТИЦА
-  ground: new Image(), // image4.png — ЗЕМЛЯ
-  bg:     new Image(), // image5.png — ФОН
+  cart:   new Image(),
+  cactus: new Image(),
+  bird:   new Image(),
+  ground: new Image(),
+  bg:     new Image(),
 };
 IMG.cart.src   = 'image1.png';
 IMG.cactus.src = 'image2.png';
@@ -44,18 +44,26 @@ let groundY, player, obstacles, speed, score, over, t, spawnT;
 let inited = false;
 const GRAV = 0.9, JUMP = -15;
 
-// ---- ЕЩЁ БОЛЬШЕ ----
+// ---- РАЗМЕРЫ ----
 const CART_W = 120, CART_H = 100;
 const CART_HB = { ox: 10, oy: 44, w: 100, h: 50 };
 const PX = 70;
+
+// ---- ЭФФЕКТЫ ----
+let particles = [];
+let shake = 0;
+let flash = 0;
 
 function getBest(){ return +localStorage.getItem('dino_best') || 0; }
 function saveBest(v){ if (v > getBest()) localStorage.setItem('dino_best', v); }
 
 function reset(){
-  groundY = H - 80;
+  // Земля чуть выше + фон сильнее подрезает низ
+  groundY = H - Math.max(100, H * 0.15);
   player = { x: PX, y: groundY - CART_H, w: CART_W, h: CART_H, vy: 0 };
   obstacles = [];
+  particles = [];
+  shake = 0; flash = 0;
   speed = 6; score = 0; over = false; t = 0; spawnT = 60;
   inited = true;
 }
@@ -73,13 +81,12 @@ function spawn(){
     spawnT = Math.max(55, 110 - Math.floor(score / 300) * 5) + Math.random() * 40;
     const r = Math.random();
     if (score > 500 && r < 0.35) {
-      // ПТИЦА — крупная
       const w = 85, h = 56;
       obstacles.push({ x: W + 40, y: groundY - 120 - Math.random() * 50, w, h, type: 'bird' });
     } else {
-      // КАКТУС — крупный
-      const h = 65 + Math.random() * 55;   // 65..120
-      const w = 42 + Math.random() * 26;   // 42..68
+      // Кактусы уменьшены: высота 40–75 (было 65–120)
+      const h = 40 + Math.random() * 35;
+      const w = 30 + Math.random() * 20;
       obstacles.push({ x: W + 40, y: groundY - h, w, h, type: 'cactus' });
     }
   }
@@ -87,9 +94,24 @@ function spawn(){
 
 function jump(){
   if (!inited) return;
-  startMusic(); // первый жест → запускаем музыку
+  startMusic();
   if (over) { reset(); return; }
-  if (player.y >= groundY - player.h - 0.5) player.vy = JUMP;
+  if (player.y >= groundY - player.h - 0.5) {
+    player.vy = JUMP;
+    flash = 1;
+    // пыль при прыжке
+    for (let i = 0; i < 8; i++) {
+      particles.push({
+        x: player.x + CART_HB.ox + Math.random() * CART_HB.w,
+        y: groundY - 4,
+        vx: -Math.random() * 4 - speed * 0.3,
+        vy: -Math.random() * 4 - 1,
+        life: 1,
+        size: 2 + Math.random() * 3,
+        color: '#b0a890'
+      });
+    }
+  }
 }
 
 addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
@@ -109,6 +131,31 @@ function update(){
   obstacles.forEach(o => { o.x -= speed; if (o.type === 'bird') o.y += Math.sin(t * 0.08) * 0.6; });
   obstacles = obstacles.filter(o => o.x + o.w > -30);
 
+  // ---- ЧАСТИЦЫ (пыль из-под колёс) ----
+  if (player.y >= floor - 0.5 && Math.random() < 0.3) {
+    particles.push({
+      x: player.x + CART_HB.ox + CART_HB.w * 0.2,
+      y: groundY - 4,
+      vx: -Math.random() * 3 - speed * 0.2,
+      vy: -Math.random() * 2,
+      life: 0.7,
+      size: 1.5 + Math.random() * 2,
+      color: '#b0a890'
+    });
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy;
+    p.vy += 0.15;
+    p.life -= 0.03;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  if (shake > 0) shake *= 0.85;
+  if (flash > 0) flash *= 0.88;
+
+  // ---- КОЛЛИЗИИ ----
   const px = player.x + CART_HB.ox;
   const py = player.y + CART_HB.oy;
   const pw = CART_HB.w;
@@ -118,6 +165,7 @@ function update(){
     if (px < o.x + o.w - 4 && px + pw - 4 > o.x &&
         py + 4 < o.y + o.h && py + ph - 4 > o.y) {
       over = true;
+      shake = 1;
       saveBest(Math.floor(score));
       break;
     }
@@ -131,8 +179,6 @@ function drawImg(key, x, y, w, h, fallback) {
   else { ctx.fillStyle = fallback; ctx.fillRect(x, y, w, h); }
 }
 
-// Фон: по вертикали — целиком, по горизонтали — левая часть.
-// На телефоне (узкий экран) — сдвигаем картинку ВВЕРХ, низ подрезается.
 function drawBackground() {
   const img = IMG.bg;
   if (!(img.complete && img.naturalWidth)) { ctx.fillStyle = '#f7f7f7'; ctx.fillRect(0, 0, W, H); return; }
@@ -142,7 +188,7 @@ function drawBackground() {
   const dw = iw * scale;
   const dh = H;
 
-  const isPhone = H > W; // портрет = телефон
+  const isPhone = H > W;
 
   if (dw <= W) {
     const s2 = W / iw;
@@ -151,15 +197,21 @@ function drawBackground() {
     ctx.drawImage(img, 0, dy, W, dh2);
     return;
   }
-  // картинка шире экрана — берём левую часть, а на телефоне поднимаем вверх
-  const dy = isPhone ? -Math.round(dh * 0.06) : 0; // сдвиг ~6% вверх
+  // На телефоне сдвигаем ВВЕРХ сильнее (~10%), чтобы подрезать жёлтую поляну
+  const dy = isPhone ? -Math.round(dh * 0.10) : 0;
   ctx.drawImage(img, 0, dy, dw, dh);
 }
 
 function draw(){
+  // ---- Screen shake ----
+  ctx.save();
+  if (shake > 0.05) {
+    ctx.translate((Math.random() - 0.5) * shake * 12, (Math.random() - 0.5) * shake * 12);
+  }
+
   drawBackground();
 
-  // ЗЕМЛЯ
+  // ---- Земля ----
   ctx.fillStyle = '#535353'; ctx.fillRect(0, groundY, W, 2);
   if (IMG.ground.complete && IMG.ground.naturalWidth) {
     const gh = 16;
@@ -172,18 +224,30 @@ function draw(){
     for (let x = -off; x < W; x += 40) ctx.fillRect(x, groundY + 8, 14, 2);
   }
 
+  // ---- Частицы ----
+  particles.forEach(p => {
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, p.size, p.size);
+  });
+  ctx.globalAlpha = 1;
+
+  // ---- Игрок ----
   if (over) ctx.globalAlpha = 0.6;
   drawImg('cart', player.x, player.y, player.w, player.h, '#535353');
   ctx.globalAlpha = 1;
 
+  // ---- Препятствия ----
   obstacles.forEach(o => {
     if (o.type === 'cactus') drawImg('cactus', o.x, o.y, o.w, o.h, '#3d6b3d');
     else                      drawImg('bird',   o.x, o.y, o.w, o.h, '#535353');
   });
 
+  // ---- HUD ----
   hL.textContent = 'Счёт: ' + Math.floor(score);
   hR.textContent = 'Рекорд: ' + getBest();
 
+  // ---- Game Over ----
   if (over) {
     ctx.fillStyle = '#0007'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
@@ -191,6 +255,14 @@ function draw(){
     ctx.fillText('Колесо сломалось', W / 2, H / 2 - 20);
     ctx.font = '18px system-ui';
     ctx.fillText('Тап — заново', W / 2, H / 2 + 20);
+  }
+
+  ctx.restore();
+
+  // ---- Flash (белая вспышка при прыжке, очень короткая) ----
+  if (flash > 0.02) {
+    ctx.fillStyle = `rgba(255,255,255,${flash * 0.15})`;
+    ctx.fillRect(0, 0, W, H);
   }
 }
 
@@ -200,8 +272,7 @@ function loop(){ update(); draw(); requestAnimationFrame(loop); }
 loop();
 
 /* ============================================================
-   8-БИТНАЯ МУЗЫКА НА WEB AUDIO API
-   16 секунд, зациклено, восточный/фригийский лад → «задорно»
+   8-БИТНАЯ МУЗЫКА (без изменений, работает)
    ============================================================ */
 let audioCtx = null, musicStarted = false;
 
@@ -215,7 +286,6 @@ function startMusic(){
   } catch(e){ console.warn('Audio unavailable', e); }
 }
 
-// Простой «8-битный» голос: square + короткая огибающая
 function playNote(ac, dest, time, freq, dur, type='square', vol=0.08){
   const osc = ac.createOscillator();
   const g   = ac.createGain();
@@ -228,7 +298,6 @@ function playNote(ac, dest, time, freq, dur, type='square', vol=0.08){
   osc.stop(time + dur + 0.02);
 }
 
-// «Бочка» — короткий шум-кик
 function playKick(ac, dest, time){
   const osc = ac.createOscillator();
   const g = ac.createGain();
@@ -241,7 +310,6 @@ function playKick(ac, dest, time){
   osc.start(time); osc.stop(time + 0.16);
 }
 
-// «Хэт» — короткий шум
 function playHat(ac, dest, time){
   const len = 0.04;
   const buf = ac.createBuffer(1, ac.sampleRate * len, ac.sampleRate);
@@ -260,59 +328,43 @@ function buildAndLoopMusic(ac){
   master.connect(ac.destination);
 
   const BPM = 132;
-  const beat = 60 / BPM;          // секунд на четверть
-  const bar = beat * 4;           // такт
-  const BARS = 8;                 // 8 тактов ≈ 14.5 сек при 132 BPM
+  const beat = 60 / BPM;
+  const bar = beat * 4;
+  const BARS = 8;
   const loopLen = bar * BARS;
   const startAt = ac.currentTime + 0.1;
 
-  // Фригийский лад от A (A, Bb, C, D, E, F, G) — «восточный» оттенок
   const N = {
     A2: 110.00, Bb2: 116.54, C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.00,
     A3: 220.00, Bb3: 233.08, C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.00,
     A4: 440.00, C5: 523.25, E5: 659.25, G5: 783.99,
   };
 
-  // Мелодия: 8 тактов, по 8 восьмых в такте (в долях beat/2)
-  // Сделал бодрую тему с «восточными» оборотами
   const melody = [
-    // 1
     ['A4','C5','E5','C5','A4','G4','E4','G4'],
-    // 2
     ['F4','A4','C5','A4','F4','E4','D4','E4'],
-    // 3
     ['E4','G4','Bb3','G4','E4','D4','C4','D4'],
-    // 4
     ['D4','F4','A4','F4','D4','C4','Bb3','C4'],
-    // 5
     ['A4','C5','E5','A4','G4','E4','D4','C4'],
-    // 6
     ['Bb3','D4','F4','Bb3','A4','G4','F4','E4'],
-    // 7
     ['E4','G4','Bb3','D4','C4','E4','G4','Bb3'],
-    // 8
     ['A4','G4','F4','E4','D4','C4','Bb3','A2'],
   ];
-  // Бас — по одной ноте на такт + подчёркивание на 3-й доле
   const bassRoots = ['A2','F3','E3','D3','A2','Bb2','E3','A2'];
 
   const eighth = beat / 2;
   const dest = master;
 
-  // Мелодия
   for (let b = 0; b < BARS; b++){
     const row = melody[b];
     for (let i = 0; i < 8; i++){
       const tNote = startAt + b*bar + i*eighth;
-      const name = row[i];
-      const f = N[name] || N.A4;
-      // лёгкая акцентуация на сильных долях
+      const f = N[row[i]] || N.A4;
       const vol = (i % 2 === 0) ? 0.09 : 0.06;
       playNote(ac, dest, tNote, f, eighth*0.9, 'square', vol);
     }
   }
 
-  // Бас — пунктиром
   for (let b = 0; b < BARS; b++){
     const root = N[bassRoots[b]] || N.A2;
     playNote(ac, dest, startAt + b*bar + 0*beat, root,     beat*0.9, 'triangle', 0.14);
@@ -321,22 +373,16 @@ function buildAndLoopMusic(ac){
     playNote(ac, dest, startAt + b*bar + 3*beat, root*1.5, beat*0.7, 'triangle', 0.10);
   }
 
-  // Барабаны: кик на 1 и 3, хэт на каждой восьмой
   for (let b = 0; b < BARS; b++){
     const t0 = startAt + b*bar;
     playKick(ac, dest, t0 + 0*beat);
     playKick(ac, dest, t0 + 2*beat);
-    for (let i = 0; i < 8; i++){
-      playHat(ac, dest, t0 + i*eighth);
-    }
+    for (let i = 0; i < 8; i++) playHat(ac, dest, t0 + i*eighth);
   }
 
-  // Планируем следующий цикл чуть заранее, чтобы не было щели
   const scheduleNext = () => {
-    // следующий цикл начнётся через loopLen от startAt
     const nextStart = startAt + loopLen;
     const now = ac.currentTime;
-    // заводим таймер на перезапуск мелодии
     const waitMs = Math.max(0, (nextStart - now - 0.2) * 1000);
     setTimeout(() => buildAndLoopMusic(ac), waitMs);
   };
