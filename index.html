@@ -25,33 +25,42 @@ const hR = document.getElementById('hR');
 let W = 0, H = 0;
 const DPR = Math.min(devicePixelRatio || 1, 2);
 
-// ===== КАРТИНКИ (лежат рядом с index.html в том же репозитории) =====
+// ===== КАРТИНКИ (рядом с index.html) =====
 const IMG = {
-  dino:   new Image(), // image1.png — ДИНОЗАВР (игрок)
+  cart:   new Image(), // image1.png — ТЕЛЕГА (игрок)
   cactus: new Image(), // image2.png — КАКТУС (наземное препятствие)
   bird:   new Image(), // image3.png — ПТИЦА (воздушное препятствие)
   cloud:  new Image(), // image4.png — ОБЛАКО (фон)
   ground: new Image(), // image5.png — ЗЕМЛЯ (полоса под ногами)
   bg:     new Image(), // image6.png — ФОН (задний план)
 };
-IMG.dino.src   = 'image1.png';
+IMG.cart.src   = 'image1.png';
 IMG.cactus.src = 'image2.png';
 IMG.bird.src   = 'image3.png';
 IMG.cloud.src  = 'image4.png';
 IMG.ground.src = 'image5.png';
 IMG.bg.src     = 'image6.png';
-// ===================================================================
+// =========================================
 
 let groundY, player, obstacles, clouds, speed, score, over, t, spawnT;
 let inited = false;
-const PX = 80, GRAV = 0.9, JUMP = -15;
+const GRAV = 0.9, JUMP = -15;
+
+// ---- РАЗМЕРЫ И ХИТБОКСЫ ----
+// Телега визуально крупная (больше куста), но хитбокс — компактный внизу,
+// чтобы прыжок был реальным и "колесо ломалось" только по делу.
+const CART_W = 70, CART_H = 60;        // визуальный размер телеги
+const CART_HB = { ox: 6, oy: 26, w: 58, h: 32 }; // хитбокс внутри спрайта (низ = колёса/корпус)
+
+const PX = 70;
 
 function getBest(){ return +localStorage.getItem('dino_best') || 0; }
 function saveBest(v){ if (v > getBest()) localStorage.setItem('dino_best', v); }
 
 function reset(){
   groundY = H - 80;
-  player = { x: PX, y: groundY - 46, w: 34, h: 46, vy: 0 };
+  // y — это верх ВИЗУАЛЬНОГО спрайта; на земле он стоит так, чтобы низ картинки был на groundY
+  player = { x: PX, y: groundY - CART_H, w: CART_W, h: CART_H, vy: 0 };
   obstacles = []; clouds = [];
   speed = 6; score = 0; over = false; t = 0; spawnT = 60;
   for (let i = 0; i < 3; i++)
@@ -72,10 +81,13 @@ function spawn(){
     spawnT = Math.max(45, 95 - Math.floor(score / 300) * 5) + Math.random() * 40;
     const r = Math.random();
     if (score > 500 && r < 0.35) {
-      obstacles.push({ x: W + 40, y: groundY - 70 - Math.random() * 40, w: 46, h: 30, type: 'bird' });
+      // ПТИЦА
+      const w = 46, h = 30;
+      obstacles.push({ x: W + 40, y: groundY - 70 - Math.random() * 40, w, h, type: 'bird' });
     } else {
-      const h = 30 + Math.random() * 45;
-      const w = 22 + Math.random() * 18;
+      // КАКТУС — заметно меньше телеги по высоте/ширине
+      const h = 30 + Math.random() * 35;  // 30..65
+      const w = 20 + Math.random() * 14;  // 20..34
       obstacles.push({ x: W + 40, y: groundY - h, w, h, type: 'cactus' });
     }
   }
@@ -84,6 +96,7 @@ function spawn(){
 function jump(){
   if (!inited) return;
   if (over) { reset(); return; }
+  // проверка "на земле" по визуальному низу
   if (player.y >= groundY - player.h - 0.5) player.vy = JUMP;
 }
 
@@ -105,32 +118,59 @@ function update(){
   obstacles = obstacles.filter(o => o.x + o.w > -30);
   clouds.forEach(cl => { cl.x -= speed * cl.s * 0.3; if (cl.x < -60) { cl.x = W + 40; cl.y = 40 + Math.random() * 80; } });
 
+  // ---- КОЛЛИЗИИ ----
+  // Хитбокс телеги: смещение внутри спрайта (низ — колёса/корпус)
+  const px = player.x + CART_HB.ox;
+  const py = player.y + CART_HB.oy;
+  const pw = CART_HB.w;
+  const ph = CART_HB.h;
+
   for (const o of obstacles) {
-    if (player.x < o.x + o.w - 4 && player.x + player.w - 4 > o.x &&
-        player.y + 4 < o.y + o.h && player.y + player.h - 4 > o.y) {
+    if (px < o.x + o.w - 4 && px + pw - 4 > o.x &&
+        py + 4 < o.y + o.h && py + ph - 4 > o.y) {
       over = true;
       saveBest(Math.floor(score));
+      break;
     }
   }
   saveBest(Math.floor(score));
 }
 
-// рисует картинку, если загрузилась; иначе — цветной прямоугольник-заглушку
 function drawImg(key, x, y, w, h, fallback) {
   const img = IMG[key];
   if (img.complete && img.naturalWidth > 0) ctx.drawImage(img, x, y, w, h);
   else { ctx.fillStyle = fallback; ctx.fillRect(x, y, w, h); }
 }
 
-function draw(){
-  // ФОН (image6) — на весь экран
-  if (IMG.bg.complete && IMG.bg.naturalWidth) ctx.drawImage(IMG.bg, 0, 0, W, H);
-  else { ctx.fillStyle = '#f7f7f7'; ctx.fillRect(0, 0, W, H); }
+// Фон: cover по вертикали, центр по горизонтали, БЕЗ растяжения
+function drawBackgroundCover() {
+  const img = IMG.bg;
+  if (!(img.complete && img.naturalWidth)) { ctx.fillStyle = '#f7f7f7'; ctx.fillRect(0, 0, W, H); return; }
 
-  // ОБЛАКА (image4)
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  // масштаб по высоте экрана
+  const scale = H / ih;
+  const dw = iw * scale;      // ширина, если вписать по высоте
+  const dh = H;               // высота = экран
+  // если картинка уже экрана по ширине — растянем по ширине (иначе будут пустые края)
+  if (dw < W) {
+    const s2 = W / iw;
+    const dh2 = ih * s2;
+    ctx.drawImage(img, 0, (H - dh2) / 2, W, dh2);
+    return;
+  }
+  // иначе — берём центральную часть по горизонтали
+  const dx = (W - dw) / 2;
+  ctx.drawImage(img, dx, 0, dw, dh);
+}
+
+function draw(){
+  drawBackgroundCover();
+
+  // ОБЛАКА
   clouds.forEach(cl => drawImg('cloud', cl.x - 30, cl.y - 18, 60, 36, '#ffffff'));
 
-  // ЗЕМЛЯ (image5) — линия + бегущая текстура
+  // ЗЕМЛЯ
   ctx.fillStyle = '#535353'; ctx.fillRect(0, groundY, W, 2);
   if (IMG.ground.complete && IMG.ground.naturalWidth) {
     const gh = 16;
@@ -143,15 +183,15 @@ function draw(){
     for (let x = -off; x < W; x += 40) ctx.fillRect(x, groundY + 8, 14, 2);
   }
 
-  // ИГРОК (image1)
+  // ИГРОК (телега)
   if (over) ctx.globalAlpha = 0.6;
-  drawImg('dino', player.x, player.y, player.w, player.h, '#535353');
+  drawImg('cart', player.x, player.y, player.w, player.h, '#535353');
   ctx.globalAlpha = 1;
 
-  // ПРЕПЯТСТВИЯ: кактус (image2), птица (image3)
+  // ПРЕПЯТСТВИЯ
   obstacles.forEach(o => {
-    if (o.type === 'cactus') drawImg('cactus', o.x - 4, o.y, o.w + 8, o.h, '#3d6b3d');
-    else                      drawImg('bird',   o.x,     o.y, o.w,     o.h, '#535353');
+    if (o.type === 'cactus') drawImg('cactus', o.x, o.y, o.w, o.h, '#3d6b3d');
+    else                      drawImg('bird',   o.x, o.y, o.w, o.h, '#535353');
   });
 
   hL.textContent = 'Счёт: ' + Math.floor(score);
@@ -161,7 +201,7 @@ function draw(){
     ctx.fillStyle = '#0007'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
     ctx.font = 'bold 34px system-ui';
-    ctx.fillText('Игра окончена', W / 2, H / 2 - 20);
+    ctx.fillText('Колесо сломалось', W / 2, H / 2 - 20);
     ctx.font = '18px system-ui';
     ctx.fillText('Тап — заново', W / 2, H / 2 + 20);
   }
